@@ -1,5 +1,4 @@
-﻿import { roundMoney } from "@/lib/format";
-import type { FlowTotals, Statement, StatementLine, Transaction } from "@/types";
+import type { FlowTotals, Transaction } from "@/types";
 
 export function flowTotals(rows: Transaction[]): FlowTotals {
   let moneyIn = 0;
@@ -9,25 +8,4 @@ export function flowTotals(rows: Transaction[]): FlowTotals {
     else moneyOut += row.amount;
   }
   return { moneyIn, moneyOut, net: moneyIn + moneyOut };
-}
-
-export function buildStatement(transactions: Transaction[], closingBalance: number): Statement {
-  const chronological = [...transactions].reverse();
-  const totals = flowTotals(transactions);
-  const openingBalance = closingBalance - totals.net;
-
-  let running = openingBalance;
-  const ascending: StatementLine[] = chronological.map((t) => {
-    running += t.amount;
-    return { ...t, balance: roundMoney(running) };
-  });
-
-  return {
-    ...totals,
-    lines: ascending.reverse(),
-    periodStart: chronological[0]?.date ?? "",
-    periodEnd: chronological.at(-1)?.date ?? "",
-    openingBalance,
-    closingBalance,
-  };
 }

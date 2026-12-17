@@ -1,9 +1,9 @@
-﻿import { Badge } from "@/components/ui/Badge";
+import { Badge } from "@/components/ui/Badge";
 import { CURRENCY, exportMoney, formatDate, formatMoney, formatSigned } from "@/lib/format";
 import type { StatementLine, Transaction } from "@/types";
 import type { DataColumn } from "@/types/table";
 
-export const transactionKey = (t: Transaction) => t.ref;
+export const transactionKey = (t: Transaction) => t.id;
 
 export const transactionSearchText = (t: Transaction) => `${t.description} ${t.ref}`;
 
@@ -30,7 +30,7 @@ export const transactionColumns: DataColumn<Transaction>[] = [
   },
   {
     id: "ref",
-    header: "Reference",
+    header: "Source",
     cell: (t) => t.ref,
     exportValue: (t) => t.ref,
     exportOnly: true,
@@ -39,7 +39,7 @@ export const transactionColumns: DataColumn<Transaction>[] = [
     id: "category",
     header: "Category",
     className: "w-48",
-    cell: (t) => <Badge>{t.category}</Badge>,
+    cell: (t) => <Badge tone={t.category === "Deposit" ? "info" : "neutral"}>{t.category}</Badge>,
     sortValue: (t) => t.category,
     filter: { type: "options", getValue: (t) => t.category },
   },

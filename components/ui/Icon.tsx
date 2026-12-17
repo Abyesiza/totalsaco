@@ -25,6 +25,14 @@ const paths: Record<IconName, string> = {
   chevronDown: "M6 9l6 6 6-6",
   signOut: "M9 4H5v16h4M14 8l4 4-4 4M18 12H9",
   plus: "M12 5v14M5 12h14",
+  upload: "M12 16V4M7 9l5-5 5 5M5 20h14",
+  alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
+  check: "M5 12.5l4.5 4.5L19 7",
+  members: "M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M16 3.5a4 4 0 010 7.5M18 14a6 6 0 014 7",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+  key: "M7 15a4 4 0 110-8 4 4 0 010 8zM11 11h10M17 11v3M20 11v2",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z",
 };
 
 export function Icon({ name, className = "h-5 w-5", filled = false }: IconProps) {
