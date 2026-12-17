@@ -1,5 +1,5 @@
-import { Badge } from "@/components/ui/Badge";
-import { CURRENCY, formatDate, formatMoney, formatSigned } from "@/lib/format";
+﻿import { Badge } from "@/components/ui/Badge";
+import { CURRENCY, exportMoney, formatDate, formatMoney, formatSigned } from "@/lib/format";
 import type { StatementLine, Transaction } from "@/types";
 import type { DataColumn } from "@/types/table";
 
@@ -53,7 +53,7 @@ export const transactionColumns: DataColumn<Transaction>[] = [
     ),
     sortValue: (t) => t.amount,
     sortDescFirst: true,
-    exportValue: (t) => t.amount.toFixed(2),
+    exportValue: (t) => exportMoney(t.amount),
     filter: { type: "amount", getValue: (t) => t.amount },
   },
 ];
@@ -66,6 +66,6 @@ export const statementColumns: DataColumn<StatementLine>[] = [
     align: "right",
     className: "w-44",
     cell: (line) => <span className="text-muted">{formatMoney(line.balance)}</span>,
-    exportValue: (line) => line.balance.toFixed(2),
+    exportValue: (line) => exportMoney(line.balance),
   },
 ];

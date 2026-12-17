@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { emptyFilterValue, optionCounts } from "@/lib/table";
@@ -6,6 +6,7 @@ import type {
   AmountFilterValue,
   ColumnFilterConfig,
   DateRangeFilterValue,
+  DirectionLabels,
   FilterValue,
   FlowDirection,
   OptionCount,
@@ -20,6 +21,10 @@ interface PanelProps<V extends FilterValue> {
 
 interface OptionsPanelProps extends PanelProps<OptionsFilterValue> {
   options: OptionCount[];
+}
+
+interface AmountPanelProps extends PanelProps<AmountFilterValue> {
+  directionLabels?: DirectionLabels;
 }
 
 interface PanelFrameProps {
@@ -40,11 +45,15 @@ interface FilterPanelProps<T> {
 const inputClass =
   "mt-1 w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm text-ink focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/20";
 
-const directions: { value: FlowDirection; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "in", label: "Money in" },
-  { value: "out", label: "Money out" },
-];
+const defaultDirectionLabels: DirectionLabels = { in: "Money in", out: "Money out" };
+
+function directionOptions(labels: DirectionLabels): { value: FlowDirection; label: string }[] {
+  return [
+    { value: "all", label: "All" },
+    { value: "in", label: labels.in },
+    { value: "out", label: labels.out },
+  ];
+}
 
 function PanelFrame({ title, children, canClear, onClear }: PanelFrameProps) {
   return (
@@ -147,7 +156,12 @@ export function OptionsPanel({ title, value, onChange, options }: OptionsPanelPr
   );
 }
 
-export function AmountPanel({ title, value, onChange }: PanelProps<AmountFilterValue>) {
+export function AmountPanel({
+  title,
+  value,
+  onChange,
+  directionLabels = defaultDirectionLabels,
+}: AmountPanelProps) {
   return (
     <PanelFrame
       title={title}
@@ -155,7 +169,7 @@ export function AmountPanel({ title, value, onChange }: PanelProps<AmountFilterV
       onClear={() => onChange({ type: "amount", direction: "all", min: "", max: "" })}
     >
       <div role="radiogroup" aria-label="Direction" className="grid grid-cols-3 rounded-md border border-line p-0.5">
-        {directions.map((d) => (
+        {directionOptions(directionLabels).map((d) => (
           <button
             key={d.value}
             type="button"
@@ -217,7 +231,9 @@ export function FilterPanel<T>({ config, title, value, onChange, rows }: FilterP
     );
   }
   if (config.type === "amount" && current.type === "amount") {
-    return <AmountPanel title={title} value={current} onChange={onChange} />;
+    return (
+      <AmountPanel title={title} value={current} onChange={onChange} directionLabels={config.directionLabels} />
+    );
   }
   return null;
 }

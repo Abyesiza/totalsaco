@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+﻿import type { ReactNode } from "react";
 
 export type SortDirection = "asc" | "desc";
 
@@ -8,6 +8,11 @@ export interface SortState {
 }
 
 export type FlowDirection = "all" | "in" | "out";
+
+export interface DirectionLabels {
+  in: string;
+  out: string;
+}
 
 export interface DateRangeFilterValue {
   type: "dateRange";
@@ -34,7 +39,7 @@ export type FilterState = Record<string, FilterValue>;
 export type ColumnFilterConfig<T> =
   | { type: "dateRange"; getValue: (row: T) => string }
   | { type: "options"; getValue: (row: T) => string }
-  | { type: "amount"; getValue: (row: T) => number };
+  | { type: "amount"; getValue: (row: T) => number; directionLabels?: DirectionLabels };
 
 export interface DataColumn<T> {
   id: string;

@@ -9,11 +9,9 @@ import { PageShell } from "@/components/ui/PageShell";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { StatCard } from "@/components/ui/StatCard";
 import { accounts, dividend, member, savingsGoal, transactions } from "@/lib/data";
-import { formatMoney, fullName } from "@/lib/format";
+import { formatMoney, formatPercent, formatRate, fullName } from "@/lib/format";
 
 export default function OverviewPage() {
-  const goalPercent = Math.round((savingsGoal.saved / savingsGoal.target) * 100);
-
   return (
     <PageShell>
       <PageHeader
@@ -58,13 +56,13 @@ export default function OverviewPage() {
               items={[
                 { label: "Saved", value: formatMoney(savingsGoal.saved) },
                 { label: "Target", value: formatMoney(savingsGoal.target) },
-                { label: "Progress", value: `${goalPercent}%`, emphasis: true },
+                { label: "Progress", value: formatPercent(savingsGoal.saved, savingsGoal.target), emphasis: true },
               ]}
             />
           </Card>
           <HighlightCard
             eyebrow={`${dividend.year} dividend`}
-            value={`${dividend.rate}%`}
+            value={formatRate(dividend.rate)}
             description={`Declared on member deposits. Paid ${dividend.paidOn}.`}
             action={<Button variant="accent">See breakdown</Button>}
           />

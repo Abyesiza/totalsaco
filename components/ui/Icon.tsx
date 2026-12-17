@@ -22,6 +22,9 @@ const paths: Record<IconName, string> = {
   download: "M12 4v11M7 10l5 5 5-5M5 20h14",
   print: "M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z",
   arrowRight: "M5 12h14M13 6l6 6-6 6",
+  chevronDown: "M6 9l6 6 6-6",
+  signOut: "M9 4H5v16h4M14 8l4 4-4 4M18 12H9",
+  plus: "M12 5v14M5 12h14",
 };
 
 export function Icon({ name, className = "h-5 w-5", filled = false }: IconProps) {

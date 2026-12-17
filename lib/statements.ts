@@ -1,3 +1,4 @@
+﻿import { roundMoney } from "@/lib/format";
 import type { FlowTotals, Statement, StatementLine, Transaction } from "@/types";
 
 export function flowTotals(rows: Transaction[]): FlowTotals {
@@ -18,7 +19,7 @@ export function buildStatement(transactions: Transaction[], closingBalance: numb
   let running = openingBalance;
   const ascending: StatementLine[] = chronological.map((t) => {
     running += t.amount;
-    return { ...t, balance: Math.round(running * 100) / 100 };
+    return { ...t, balance: roundMoney(running) };
   });
 
   return {
