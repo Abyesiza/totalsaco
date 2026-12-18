@@ -79,7 +79,7 @@ export function OwnerSelect({
           ))}
         </optgroup>
       )}
-      <optgroup label="Charges">
+      <optgroup label="Bank charges & interest">
         {CHARGE_LABELS.map((c) => (
           <option key={c} value={`c:${c}`}>
             {c}

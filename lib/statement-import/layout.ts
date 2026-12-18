@@ -68,9 +68,11 @@ function findColumns(line: TextLine): ColumnLayout | null {
   const debitX = centreOf("DEBIT");
   const creditX = centreOf("CREDIT");
   const balanceX = centreOf("BALANCE");
-  const descriptionFragment = line.fragments.find((f) => /DESCRIPTION|PARTICULARS|NARRATION|DETAILS/i.test(f.text));
   if (debitX === null || creditX === null || balanceX === null) return null;
-  return { debitX, creditX, balanceX, descriptionLeft: descriptionFragment?.x ?? 0 };
+  // Headers are centred over their columns, so description text starts just after the date headers end.
+  const dateHeaders = line.fragments.filter((f) => /DATE/i.test(f.text));
+  const descriptionLeft = dateHeaders.length ? Math.max(...dateHeaders.map((f) => f.x + f.width)) : 0;
+  return { debitX, creditX, balanceX, descriptionLeft };
 }
 
 function nearestColumn(fragment: PdfTextFragment, columns: ColumnLayout): AmountColumn {
@@ -183,6 +185,14 @@ function readMetadata(lines: string[], doc: RawStatementDocumentInput): void {
       const value = take("Currency")?.match(/\b[A-Z]{3}\b/)?.[0];
       if (value) doc.currency = value;
     }
+    const debitCount = /Total\s+No\.?\s+of\s+Debits\s*:?\s*([\d,]+)/i.exec(text)?.[1];
+    if (debitCount) doc.statedDebitCount = Number(debitCount.replace(/,/g, ""));
+    const creditCount = /Total\s+No\.?\s+of\s+Credits\s*:?\s*([\d,]+)/i.exec(text)?.[1];
+    if (creditCount) doc.statedCreditCount = Number(creditCount.replace(/,/g, ""));
+    const debitTotal = /Total\s+Debits?\s+amount\s*:?\s*/i.exec(text);
+    if (debitTotal) doc.statedTotalDebitsRaw = AMOUNT_IN.exec(text.slice(debitTotal.index + debitTotal[0].length))?.[0] ?? null;
+    const creditTotal = /Total\s+Credits?\s+amount\s*:?\s*/i.exec(text);
+    if (creditTotal) doc.statedTotalCreditsRaw = AMOUNT_IN.exec(text.slice(creditTotal.index + creditTotal[0].length))?.[0] ?? null;
   }
 }
 
@@ -210,38 +220,52 @@ export function layoutStatement(pages: PdfPageText[], fileName: string): Stateme
     }
 
     usedColumns = true;
-    let current: RawStatementRowInput | null = null;
-    let previousY = 0;
     const body = headerIndex >= 0 ? lines.slice(headerIndex + 1) : lines;
     const amountZoneStart = Math.min(columns.debitX, columns.creditX) - 40;
+    const anchors: { row: RawStatementRowInput; y: number; height: number; parts: { y: number; text: string }[] }[] = [];
+    const looseLines: TextLine[] = [];
+    let stop = false;
 
     for (const line of body) {
-      const lineHeight = Math.max(...line.fragments.map((f) => f.height), 6);
-      const closeToPrevious = previousY - line.y <= lineHeight * 2.2;
-      previousY = line.y;
-
-      if (/^(Opening|Closing)\s+Bal/i.test(line.text) || /^Page\s+\d+/i.test(line.text)) {
-        current = null;
+      if (stop) break;
+      if (/^Total\s+No\.?\s+of\s+(Debits|Credits)/i.test(line.text)) {
+        stop = true;
         continue;
       }
-      const row = parseColumnRow(line, columns, page.pageNumber, doc.rows.length);
+      if (/^(Opening|Closing)\s+Bal/i.test(line.text) || /^Page\s+\d+/i.test(line.text)) continue;
+      const row = parseColumnRow(line, columns, page.pageNumber, doc.rows.length + anchors.length);
       if (row) {
-        doc.rows.push(row);
-        current = row;
-      } else if (
-        current &&
-        closeToPrevious &&
-        line.fragments[0].x >= columns.descriptionLeft - 4 &&
-        line.fragments.every((f) => f.x + f.width < amountZoneStart)
-      ) {
-        // Wrapped description text sits directly under the row, inside the description column.
-        current.description = `${current.description} ${line.text}`.trim();
+        const height = Math.max(...line.fragments.map((f) => f.height), 6);
+        anchors.push({ row, y: line.y, height, parts: row.description ? [{ y: line.y, text: row.description }] : [] });
       } else if (LEADING_DATES.test(line.text)) {
         unmatchedLines.push(`p${page.pageNumber}: ${line.text}`);
-        current = null;
-      } else {
-        current = null;
+      } else if (
+        line.fragments[0].x >= columns.descriptionLeft - 4 &&
+        line.fragments[0].x < amountZoneStart &&
+        !tokenize(line).some((t) => MONEY_TOKEN.test(t.text))
+      ) {
+        looseLines.push(line);
       }
+    }
+
+    // Wrapped descriptions sit above and below the row's dates and amounts (which are vertically
+    // centred in the cell), so each loose line belongs to the nearest dated row on the page.
+    for (const line of looseLines) {
+      let nearest: (typeof anchors)[number] | null = null;
+      for (const anchor of anchors) {
+        if (!nearest || Math.abs(anchor.y - line.y) < Math.abs(nearest.y - line.y)) nearest = anchor;
+      }
+      if (nearest && Math.abs(nearest.y - line.y) <= nearest.height * 2.5) {
+        nearest.parts.push({ y: line.y, text: line.text });
+      }
+    }
+
+    for (const anchor of anchors) {
+      anchor.row.description = anchor.parts
+        .sort((a, b) => b.y - a.y)
+        .reduce((text, part) => (!text ? part.text : text.endsWith("-") ? `${text}${part.text}` : `${text} ${part.text}`), "")
+        .trim();
+      doc.rows.push(anchor.row);
     }
   }
 

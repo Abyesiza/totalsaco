@@ -9,6 +9,7 @@ import { PageShell } from "@/components/ui/PageShell";
 import { StatCard } from "@/components/ui/StatCard";
 import { exportMoney, formatDate, formatMoney, formatSigned } from "@/lib/format";
 import { removeEntries, summarizeLedger, useLedger, type LedgerOwnerTotal } from "@/lib/ledger/store";
+import { INTEREST_LABEL } from "@/lib/members/match";
 import { useMembers } from "@/lib/members/store";
 import { minorUnitsToMajorNumber as toMajor } from "@/lib/statement-import/extract";
 import type { DataColumn } from "@/types/table";
@@ -142,17 +143,24 @@ export function AdminLedger() {
     let memberCredits = BigInt(0);
     let memberDebits = BigInt(0);
     let charges = BigInt(0);
+    let chargeEntries = 0;
+    let interest = BigInt(0);
+    let interestEntries = 0;
     let activeMembers = 0;
     for (const t of totals) {
       if (t.kind === "member") {
         memberCredits += t.creditsMinor;
         memberDebits += t.debitsMinor;
         if (t.entryCount > 0) activeMembers++;
+      } else if (t.label === INTEREST_LABEL) {
+        interest += t.creditsMinor - t.debitsMinor;
+        interestEntries += t.entryCount;
       } else {
         charges += t.debitsMinor - t.creditsMinor;
+        chargeEntries += t.entryCount;
       }
     }
-    return { memberCredits, memberDebits, charges, activeMembers };
+    return { memberCredits, memberDebits, charges, chargeEntries, interest, interestEntries, activeMembers };
   }, [totals]);
 
   const columns = useMemo(
@@ -177,7 +185,7 @@ export function AdminLedger() {
         description="Everything posted to members and charge accounts, across every statement."
       />
 
-      <section aria-label="Posted totals" className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 2xl:grid-cols-4">
+      <section aria-label="Posted totals" className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
         <StatCard
           label="Member credits"
           meta={`${grand.activeMembers} of ${memberTotals.length} members`}
@@ -191,8 +199,13 @@ export function AdminLedger() {
         />
         <StatCard
           label="Bank charges & taxes"
-          meta={`${chargeTotals.reduce((n, t) => n + t.entryCount, 0).toLocaleString()} entries`}
+          meta={`${grand.chargeEntries.toLocaleString()} entries`}
           value={<Amount value={toMajor(grand.charges)} />}
+        />
+        <StatCard
+          label="Bank interest"
+          meta={`${grand.interestEntries.toLocaleString()} entries`}
+          value={<Amount value={toMajor(grand.interest)} />}
         />
       </section>
 
@@ -217,7 +230,7 @@ export function AdminLedger() {
               onClick={() => setSelected(ALL)}
             />
             <OwnerGroup title="Members" totals={memberTotals} selected={selected} onSelect={setSelected} />
-            <OwnerGroup title="Charges" totals={chargeTotals} selected={selected} onSelect={setSelected} />
+            <OwnerGroup title="Bank charges & interest" totals={chargeTotals} selected={selected} onSelect={setSelected} />
           </div>
         </section>
 

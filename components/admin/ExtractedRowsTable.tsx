@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { SummaryBar } from "@/components/ui/SummaryBar";
 import { exportMoney, formatDate, formatMoney } from "@/lib/format";
-import { METHOD_LABELS, ownerLabel } from "@/lib/members/match";
+import { INTEREST_LABEL, METHOD_LABELS, ownerLabel } from "@/lib/members/match";
 import { toMajor, type AllocatedRow, type OwnerChoice } from "@/lib/statement-import/allocation";
 import type { CircleMember } from "@/types/members";
 import type { DataColumn } from "@/types/table";
 
-type RowView = "all" | "unmatched" | "review" | "ready" | "confirmed" | "credit" | "debit";
+type RowView = "pending" | "unmatched" | "review" | "ready" | "confirmed";
+type DirectionFilter = "all" | "CREDIT" | "DEBIT";
 
 interface ExtractedRowsTableProps {
   items: AllocatedRow[];
@@ -74,24 +75,35 @@ function statusOf(item: AllocatedRow): string {
   return "Review";
 }
 
+// Confirmed rows leave the working views and only appear under "Confirmed".
 const VIEWS: { id: RowView; label: string; attention?: boolean }[] = [
-  { id: "all", label: "All rows" },
+  { id: "pending", label: "To confirm" },
   { id: "unmatched", label: "No owner", attention: true },
   { id: "review", label: "Needs review", attention: true },
   { id: "ready", label: "Ready" },
   { id: "confirmed", label: "Confirmed" },
-  { id: "credit", label: "Credits" },
-  { id: "debit", label: "Debits" },
 ];
 
 const VIEW_FILTERS: Record<RowView, (item: AllocatedRow) => boolean> = {
-  all: () => true,
-  unmatched: (item) => !hasOwner(item),
+  pending: (item) => !item.confirmed,
+  unmatched: (item) => !item.confirmed && !hasOwner(item),
   review: (item) => !item.confirmed && hasOwner(item) && !item.ready,
   ready: (item) => !item.confirmed && item.ready,
   confirmed: (item) => item.confirmed,
-  credit: (item) => item.row.direction === "CREDIT",
-  debit: (item) => item.row.direction === "DEBIT",
+};
+
+const DIRECTIONS: { id: DirectionFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "CREDIT", label: "Credits" },
+  { id: "DEBIT", label: "Debits" },
+];
+
+const EMPTY_MESSAGES: Record<RowView, string> = {
+  pending: "Every row is confirmed. See the Confirmed tab.",
+  unmatched: "Every unconfirmed row has an owner.",
+  review: "Nothing needs review.",
+  ready: "No rows are ready to confirm.",
+  confirmed: "Nothing confirmed yet.",
 };
 
 export function ExtractedRowsTable({
@@ -103,26 +115,32 @@ export function ExtractedRowsTable({
   onAssign,
   onConfirm,
 }: ExtractedRowsTableProps) {
-  const [view, setView] = useState<RowView>("all");
+  const [view, setView] = useState<RowView>("pending");
+  const [direction, setDirection] = useState<DirectionFilter>("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const deferredQuery = useDeferredValue(query);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const inDirection = useMemo(
+    () => (direction === "all" ? items : items.filter((item) => item.row.direction === direction)),
+    [items, direction],
+  );
+
   const counts = useMemo(() => {
     const result = {} as Record<RowView, number>;
-    for (const v of VIEWS) result[v.id] = items.filter(VIEW_FILTERS[v.id]).length;
+    for (const v of VIEWS) result[v.id] = inDirection.filter(VIEW_FILTERS[v.id]).length;
     return result;
-  }, [items]);
+  }, [inDirection]);
 
   const visible = useMemo(() => {
     const needle = deferredQuery.trim().toLowerCase();
     const filter = VIEW_FILTERS[view];
-    return items.filter(
+    return inDirection.filter(
       (item) =>
         filter(item) && (!needle || `${item.row.description} ${ownerLabel(item.owner)}`.toLowerCase().includes(needle)),
     );
-  }, [items, view, deferredQuery]);
+  }, [inDirection, view, deferredQuery]);
 
   const totals = useMemo(() => {
     let credits = BigInt(0);
@@ -134,7 +152,8 @@ export function ExtractedRowsTable({
     return { credits: toMajor(credits), debits: toMajor(debits) };
   }, [visible]);
 
-  const selectedIds = useMemo(() => items.filter((i) => selected.has(i.row.id)).map((i) => i.row.id), [items, selected]);
+  // Bulk actions only touch rows in the current view; confirmed rows drop out of view once posted.
+  const selectedIds = useMemo(() => visible.filter((i) => selected.has(i.row.id)).map((i) => i.row.id), [visible, selected]);
   const readyVisible = useMemo(() => visible.filter((i) => i.ready && !i.confirmed).map((i) => i.row.id), [visible]);
   const allVisibleSelected = visible.length > 0 && visible.every((i) => selected.has(i.row.id));
 
@@ -210,6 +229,24 @@ export function ExtractedRowsTable({
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center xl:ml-auto">
+          <div role="group" aria-label="Direction" className="flex shrink-0 rounded-md border border-line p-0.5">
+            {DIRECTIONS.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                aria-pressed={direction === d.id}
+                onClick={() => {
+                  setDirection(d.id);
+                  scrollRef.current?.scrollTo({ top: 0 });
+                }}
+                className={`rounded px-2.5 py-1 text-sm font-medium transition-colors ${
+                  direction === d.id ? "bg-navy-50 text-navy-900" : "text-muted hover:text-navy-900"
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
           <label className="relative sm:flex-1 xl:w-64 xl:flex-none">
             <span className="sr-only">Search descriptions or owners</span>
             <Icon
@@ -315,7 +352,9 @@ export function ExtractedRowsTable({
           </div>
 
           {visible.length === 0 ? (
-            <p className="px-5 py-16 text-center text-sm text-muted">No rows match this view.</p>
+            <p className="px-5 py-16 text-center text-sm text-muted">
+              {deferredQuery.trim() ? "No rows match this search." : EMPTY_MESSAGES[view]}
+            </p>
           ) : (
             <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((virtualRow) => {
@@ -367,7 +406,9 @@ export function ExtractedRowsTable({
                             : owner.kind === "ambiguous"
                               ? `${owner.candidates.length} possible: ${owner.candidates.map((c) => c.name).join(" / ")}`
                               : owner.kind === "charge"
-                                ? "Detected charge"
+                                ? owner.label === INTEREST_LABEL
+                                  ? "Detected bank interest"
+                                  : "Detected charge"
                                 : "No match found"}
                       </span>
                     </span>

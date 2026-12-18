@@ -81,7 +81,7 @@ export function AllocationsTable({ summary, fileName, onReviewUnconfirmed }: All
           ) : (
             <>
               <TotalsGroup title="Members" totals={memberTotals} />
-              <TotalsGroup title="Charges" totals={chargeTotals} />
+              <TotalsGroup title="Bank charges & interest" totals={chargeTotals} />
             </>
           )}
         </table>

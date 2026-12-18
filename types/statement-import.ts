@@ -21,6 +21,11 @@ export interface RawStatementDocumentInput {
   statementPeriodRaw?: string;
   openingBalanceRaw?: string | number | null;
   closingBalanceRaw?: string | number | null;
+  /** Footer control totals printed by some banks ("Total No. of Debits", "Total Credit Amount"). */
+  statedDebitCount?: number;
+  statedCreditCount?: number;
+  statedTotalDebitsRaw?: string | number | null;
+  statedTotalCreditsRaw?: string | number | null;
   rows: RawStatementRowInput[];
 }
 
@@ -47,6 +52,7 @@ export interface ExtractedMoneyRow {
   amountMinor: bigint;
   amountMajor: number;
   expectedBalanceMinor: bigint | null;
+  /** True when this row's balance links to another row (or the opening/closing balance), in any row order. */
   balanceMatchesPrevious: boolean | null;
   warnings: string[];
 }

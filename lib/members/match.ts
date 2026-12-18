@@ -5,6 +5,10 @@ const SCORES = { phone: 100, alias: 95, name: 90, "partial-name": 70 } as const;
 const MIN_PREFIX = 4;
 const CHARGE_PATTERN =
   /\b(CHARGES?|EXCISE DUTY|LEDGER FEES?|COMMISSION|SMS (?:FEE|ALERT)S?|STAMP DUTY|WITHHOLDING TAX|SERVICE FEES?|MAINTENANCE FEES?|VAT)\b/;
+// "01360010163160:Int.Pd:01-11-2026 to 30-11-2026" and similar interest postings by the bank.
+const INTEREST_PATTERN = /\b(INT PD|INTEREST (?:PAID|PAYMENT|CREDIT|CAPITALI[SZ]ED)|CREDIT INTEREST)\b/;
+
+export const INTEREST_LABEL = "Bank interest";
 
 /** Uppercases and replaces punctuation with spaces so "EFT-BANUMBA/PAUL" reads as "EFT BANUMBA PAUL". */
 export function normalizeText(value: string): string {
@@ -144,6 +148,9 @@ export function createMemberMatcher(members: CircleMember[]): MemberMatcher {
 
     if (charge && (ranked.length === 0 || ranked[0].method !== "phone")) {
       return { kind: "charge", label: /EXCISE|TAX|DUTY|VAT/.test(charge[1]) ? "Tax / duty" : "Bank charge" };
+    }
+    if (direction !== "DEBIT" && ranked.length === 0 && INTEREST_PATTERN.test(text)) {
+      return { kind: "charge", label: INTEREST_LABEL };
     }
     if (ranked.length === 0) return { kind: "none" };
 

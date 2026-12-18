@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { seedMembers } from "@/lib/data";
+import { SEED_VERSION, seedMembers } from "@/lib/data";
 import type { CircleMember } from "@/types/members";
 
 /*
@@ -9,6 +9,7 @@ import type { CircleMember } from "@/types/members";
  * Replace with a server API, server-side password hashing and HTTP-only session cookies before real use.
  */
 const MEMBERS_KEY = "sac.admin.members.v2";
+const SEED_VERSION_KEY = "sac.admin.members.seedVersion";
 const SESSION_KEY = "sac.session.v1";
 const listeners = new Set<() => void>();
 let membersCache: CircleMember[] | null = null;
@@ -18,11 +19,36 @@ function readMembers(): CircleMember[] {
   if (membersCache) return membersCache;
   try {
     const stored = window.localStorage.getItem(MEMBERS_KEY);
-    membersCache = stored ? (JSON.parse(stored) as CircleMember[]) : seedMembers;
+    membersCache = stored ? mergeNewSeedMembers(JSON.parse(stored) as CircleMember[]) : seedMembers;
   } catch {
     membersCache = seedMembers;
   }
   return membersCache;
+}
+
+/**
+ * Adds built-in members this browser has not seen yet (once per SEED_VERSION), so new members
+ * added to the app appear without re-entering them. Members already present by id, name or
+ * email are skipped, and member numbers that are already taken get the next free number.
+ */
+function mergeNewSeedMembers(stored: CircleMember[]): CircleMember[] {
+  if (Number(window.localStorage.getItem(SEED_VERSION_KEY)) >= SEED_VERSION) return stored;
+  const merged = [...stored];
+  const ids = new Set(stored.map((m) => m.id));
+  const names = new Set(stored.map((m) => normalizeName(m.name)));
+  const emails = new Set(stored.map((m) => normalizeEmail(m.email)).filter(Boolean));
+  for (const seed of seedMembers) {
+    if (ids.has(seed.id) || names.has(normalizeName(seed.name)) || emails.has(seed.email)) continue;
+    const numberTaken = merged.some((m) => m.memberNo === seed.memberNo);
+    merged.push({ ...seed, memberNo: numberTaken ? nextMemberNo(merged) : seed.memberNo });
+  }
+  if (merged.length !== stored.length) window.localStorage.setItem(MEMBERS_KEY, JSON.stringify(merged));
+  window.localStorage.setItem(SEED_VERSION_KEY, String(SEED_VERSION));
+  return merged.length !== stored.length ? merged : stored;
+}
+
+function normalizeName(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z]+/g, " ").trim().split(" ").sort().join(" ");
 }
 
 function readSessionId(): string | null {

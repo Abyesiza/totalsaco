@@ -105,7 +105,7 @@ export function parseStatementPeriod(rawPeriod?: string): StatementPeriod {
 }
 
 const SKIP_LINE =
-  /^(TRAN DATE|VALUE DATE|DESCRIPTION|DEBIT|CREDIT|BALANCE|Opening Bal|Closing Bal|STATEMENT OF ACCOUNT|Page \d+)/i;
+  /^(TRAN DATE|VALUE DATE|DESCRIPTION|DEBIT|CREDIT|BALANCE|Opening Bal|Closing Bal|STATEMENT OF ACCOUNT|Page \d+|Total No\.? of|Total (Debits?|Credits?) amount)/i;
 
 /**
  * Fallback for PDFs without detectable column headers: parses plain text lines in the
@@ -147,67 +147,149 @@ export function parseRawTextLinesToRows(lines: string[], pageNumber = 1, startIn
   return rows;
 }
 
+/** Multiset of balances, keyed by exact minor units. */
+class BalanceCounts {
+  private readonly counts = new Map<string, number>();
+  get(value: bigint): number {
+    return this.counts.get(value.toString()) ?? 0;
+  }
+  add(value: bigint, by = 1): void {
+    const key = value.toString();
+    this.counts.set(key, (this.counts.get(key) ?? 0) + by);
+  }
+}
+
+interface ParsedRow {
+  raw: RawStatementRowInput;
+  warnings: string[];
+  tranDate: string | null;
+  valueDate: string | null;
+  debitMinor: bigint | null;
+  creditMinor: bigint | null;
+  balanceMinor: bigint | null;
+}
+
+const signedAmount = (row: ParsedRow) => (row.creditMinor ?? ZERO) - (row.debitMinor ?? ZERO);
+const balanceBefore = (row: ParsedRow) => (row.balanceMinor as bigint) - signedAmount(row);
+
 /**
- * Layer 1: turns raw rows into exact money rows, resolves debit/credit placement against the
- * running balance and validates opening → closing continuity.
+ * Layer 1: turns raw rows into exact money rows and validates them against the running balance.
+ *
+ * Banks print rows newest-first or oldest-first and often shuffle rows that share a date (a
+ * deposit's charges may appear above or below it), so rows are not checked against their
+ * neighbour. Instead every row's "balance before" must be produced by exactly one other row (or
+ * the opening balance) and its balance must be consumed by exactly one other row (or the closing
+ * balance). That proves the rows form one unbroken chain in some order, and pinpoints missing,
+ * misread or duplicated rows.
  */
 export function extractStatementTable(input: RawStatementDocumentInput): ExtractedStatementTableResult {
   const flags: string[] = [];
-  const rows: ExtractedMoneyRow[] = [];
 
-  let openingBalanceMinor = safeParseMoney(input.openingBalanceRaw, "opening balance", flags);
-  const statedClosingMinor = safeParseMoney(input.closingBalanceRaw, "closing balance", flags);
+  const parsed: ParsedRow[] = input.rows.map((raw) => {
+    const warnings: string[] = [...(raw.parseNotes ?? [])];
+    const tranDate = normalizeStatementDate(raw.tranDate);
+    const valueDate = normalizeStatementDate(raw.valueDate);
+    if (!tranDate) warnings.push(`Unrecognised transaction date "${raw.tranDate}"`);
+    if (!valueDate) warnings.push(`Unrecognised value date "${raw.valueDate}"`);
+    return {
+      raw,
+      warnings,
+      tranDate,
+      valueDate,
+      debitMinor: safeParseMoney(raw.debitRaw, "debit", warnings),
+      creditMinor: safeParseMoney(raw.creditRaw, "credit", warnings),
+      balanceMinor: safeParseMoney(raw.balanceRaw, "balance", warnings),
+    };
+  });
+  const withBalance = parsed.filter((row) => row.balanceMinor !== null);
 
-  if (openingBalanceMinor === null) {
-    openingBalanceMinor = inferOpeningBalance(input.rows[0]) ?? ZERO;
-    flags.push("Opening balance not found on statement; inferred from the first row");
+  // Balances that start or end the chain: produced/consumed by no other row.
+  const endings = new BalanceCounts();
+  const starts = new BalanceCounts();
+  for (const row of withBalance) {
+    endings.add(row.balanceMinor as bigint);
+    starts.add(balanceBefore(row));
   }
 
-  let runningBalanceMinor = openingBalanceMinor;
+  let openingBalanceMinor = safeParseMoney(input.openingBalanceRaw, "opening balance", flags);
+  if (openingBalanceMinor === null) {
+    const unproduced = withBalance.map(balanceBefore).filter((b) => endings.get(b) === 0);
+    openingBalanceMinor = unproduced.length === 1 ? unproduced[0] : (inferOpeningBalance(input.rows[0]) ?? ZERO);
+    flags.push("Opening balance not found on statement; inferred from the rows");
+  }
+
+  let closingBalanceMinor = safeParseMoney(input.closingBalanceRaw, "closing balance", flags);
+  if (closingBalanceMinor === null) {
+    const unconsumed = withBalance.map((r) => r.balanceMinor as bigint).filter((b) => starts.get(b) === 0);
+    closingBalanceMinor = unconsumed.length === 1 ? unconsumed[0] : null;
+    flags.push("Closing balance not found on statement; inferred from the rows");
+  }
+
+  // arrivals(X): ways the account reaches balance X. departures(X): ways it leaves X.
+  const arrivals = new BalanceCounts();
+  const departures = new BalanceCounts();
+  arrivals.add(openingBalanceMinor);
+  if (closingBalanceMinor !== null) departures.add(closingBalanceMinor);
+  for (const row of withBalance) {
+    arrivals.add(row.balanceMinor as bigint);
+    departures.add(balanceBefore(row));
+  }
+
+  // A single amount in the wrong column (text fallback, or a misaligned PDF cell) is moved when
+  // only the other column links the row into the chain.
+  for (const row of withBalance) {
+    if ((row.debitMinor === null) === (row.creditMinor === null)) continue;
+    const before = balanceBefore(row);
+    if (departures.get(before) <= arrivals.get(before)) continue;
+    const flippedBefore = (row.balanceMinor as bigint) + signedAmount(row);
+    if (arrivals.get(flippedBefore) <= departures.get(flippedBefore)) continue;
+
+    departures.add(before, -1);
+    departures.add(flippedBefore);
+    [row.debitMinor, row.creditMinor] = [row.creditMinor, row.debitMinor];
+    if (row.raw.columnsFromLayout) {
+      row.warnings.push(
+        row.creditMinor !== null
+          ? "Amount moved from DEBIT to CREDIT to match the running balance"
+          : "Amount moved from CREDIT to DEBIT to match the running balance",
+      );
+    }
+  }
+
+  const rows: ExtractedMoneyRow[] = [];
   let totalDebitsMinor = ZERO;
   let totalCreditsMinor = ZERO;
   let debitCount = 0;
   let creditCount = 0;
+  let unlinkedCount = 0;
 
-  for (const rawRow of input.rows) {
-    const warnings: string[] = [...(rawRow.parseNotes ?? [])];
-    const tranDate = normalizeStatementDate(rawRow.tranDate);
-    const valueDate = normalizeStatementDate(rawRow.valueDate);
-    if (!tranDate) warnings.push(`Unrecognised transaction date "${rawRow.tranDate}"`);
-    if (!valueDate) warnings.push(`Unrecognised value date "${rawRow.valueDate}"`);
-
-    let debitMinor = safeParseMoney(rawRow.debitRaw, "debit", warnings);
-    let creditMinor = safeParseMoney(rawRow.creditRaw, "credit", warnings);
-    const statedBalanceMinor = safeParseMoney(rawRow.balanceRaw, "balance", warnings);
-
-    // A single amount in the wrong column (text fallback, or a misaligned PDF cell) is moved
-    // to the column that makes the running balance work.
-    if (statedBalanceMinor !== null && (debitMinor === null) !== (creditMinor === null)) {
-      const amount = (debitMinor ?? creditMinor) as bigint;
-      const fitsDebit = runningBalanceMinor - amount === statedBalanceMinor;
-      const fitsCredit = runningBalanceMinor + amount === statedBalanceMinor;
-      if (debitMinor !== null && fitsCredit && !fitsDebit) {
-        creditMinor = debitMinor;
-        debitMinor = null;
-        if (rawRow.columnsFromLayout) warnings.push("Amount moved from DEBIT to CREDIT to match the running balance");
-      } else if (creditMinor !== null && fitsDebit && !fitsCredit) {
-        debitMinor = creditMinor;
-        creditMinor = null;
-        if (rawRow.columnsFromLayout) warnings.push("Amount moved from CREDIT to DEBIT to match the running balance");
-      }
-    }
-
+  for (const row of parsed) {
+    const { raw, warnings, debitMinor, creditMinor } = row;
     if (debitMinor !== null && creditMinor !== null) warnings.push("Both DEBIT and CREDIT populated");
     if (debitMinor === null && creditMinor === null) warnings.push("No DEBIT or CREDIT amount");
 
-    const expectedBalanceMinor = runningBalanceMinor - (debitMinor ?? ZERO) + (creditMinor ?? ZERO);
-    const balanceMinor = statedBalanceMinor ?? expectedBalanceMinor;
-    const balanceMatchesPrevious = statedBalanceMinor === null ? null : expectedBalanceMinor === statedBalanceMinor;
-
-    if (balanceMatchesPrevious === false) {
-      warnings.push(
-        `Balance mismatch: expected ${formatMinor(expectedBalanceMinor)}, statement shows ${formatMinor(balanceMinor)}`,
-      );
+    let balanceMatchesPrevious: boolean | null = null;
+    if (row.balanceMinor !== null) {
+      const before = balanceBefore(row);
+      const after = row.balanceMinor;
+      const beforeExcess = departures.get(before) - arrivals.get(before);
+      const afterExcess = arrivals.get(after) - departures.get(after);
+      if (beforeExcess > 0) {
+        warnings.push(
+          arrivals.get(before) === 0
+            ? `Balance mismatch: no row ends at ${formatMinor(before)}, which this row starts from`
+            : `Possible duplicate: ${departures.get(before)} rows start from balance ${formatMinor(before)}`,
+        );
+      }
+      if (afterExcess > 0) {
+        warnings.push(
+          departures.get(after) === 0
+            ? `Balance mismatch: no row continues from ${formatMinor(after)}`
+            : `Possible duplicate: ${arrivals.get(after)} rows end at balance ${formatMinor(after)}`,
+        );
+      }
+      balanceMatchesPrevious = beforeExcess <= 0 && afterExcess <= 0;
+      if (!balanceMatchesPrevious) unlinkedCount++;
     }
 
     if (debitMinor !== null) {
@@ -227,16 +309,17 @@ export function extractStatementTable(input: RawStatementDocumentInput): Extract
           : "UNKNOWN";
     const amountMinor =
       direction === "CREDIT" ? (creditMinor ?? ZERO) : direction === "DEBIT" ? (debitMinor ?? ZERO) : ZERO;
+    const balanceMinor = row.balanceMinor ?? ZERO;
 
     rows.push({
-      id: `${input.fileName}:p${rawRow.pageNumber}:r${rawRow.rowIndex}`,
-      pageNumber: rawRow.pageNumber,
-      rowIndex: rawRow.rowIndex,
-      tranDate: tranDate ?? rawRow.tranDate,
-      valueDate: valueDate ?? rawRow.valueDate,
-      rawTranDate: rawRow.tranDate,
-      rawValueDate: rawRow.valueDate,
-      description: rawRow.description.trim().replace(/\s+/g, " "),
+      id: `${input.fileName}:p${raw.pageNumber}:r${raw.rowIndex}`,
+      pageNumber: raw.pageNumber,
+      rowIndex: raw.rowIndex,
+      tranDate: row.tranDate ?? raw.tranDate,
+      valueDate: row.valueDate ?? raw.valueDate,
+      rawTranDate: raw.tranDate,
+      rawValueDate: raw.valueDate,
+      description: raw.description.trim().replace(/\s+/g, " "),
       debitMinor,
       creditMinor,
       balanceMinor,
@@ -246,30 +329,31 @@ export function extractStatementTable(input: RawStatementDocumentInput): Extract
       direction,
       amountMinor,
       amountMajor: minorUnitsToMajorNumber(amountMinor),
-      expectedBalanceMinor,
+      expectedBalanceMinor: balanceMatchesPrevious ? balanceMinor : null,
       balanceMatchesPrevious,
       warnings,
     });
-
-    // Continue from the stated balance so one bad row does not cascade into every later row.
-    runningBalanceMinor = balanceMinor;
   }
 
   const computedClosingMinor = openingBalanceMinor - totalDebitsMinor + totalCreditsMinor;
-  let closingBalanceMinor = statedClosingMinor;
-  if (closingBalanceMinor === null) {
-    closingBalanceMinor = runningBalanceMinor;
-    flags.push("Closing balance not found on statement; using the last row balance");
-  }
+  if (closingBalanceMinor === null) closingBalanceMinor = computedClosingMinor;
+  const unreadableBalances = parsed.length - withBalance.length;
 
-  const reconcilesOpeningToClosing =
-    runningBalanceMinor === closingBalanceMinor && computedClosingMinor === closingBalanceMinor;
-
-  if (!reconcilesOpeningToClosing) {
+  if (computedClosingMinor !== closingBalanceMinor) {
     flags.push(
       `Closing balance ${formatMinor(closingBalanceMinor)} does not match computed balance ${formatMinor(computedClosingMinor)}`,
     );
   }
+  if (unlinkedCount > 0) flags.push(`${unlinkedCount} row(s) do not link into the running balance`);
+
+  const footerMismatches = checkFooterTotals(input, { debitCount, creditCount, totalDebitsMinor, totalCreditsMinor });
+  flags.push(...footerMismatches);
+
+  const reconcilesOpeningToClosing =
+    computedClosingMinor === closingBalanceMinor &&
+    unlinkedCount === 0 &&
+    unreadableBalances === 0 &&
+    footerMismatches.length === 0;
 
   const warningRowCount = rows.filter((r) => r.warnings.length > 0).length;
   if (warningRowCount > 0) flags.push(`${warningRowCount} row(s) need review`);
@@ -299,6 +383,34 @@ export function extractStatementTable(input: RawStatementDocumentInput): Extract
     rows,
     flags,
   };
+}
+
+/** Compares extracted counts and sums with the control totals printed on the statement, when present. */
+function checkFooterTotals(
+  input: RawStatementDocumentInput,
+  actual: { debitCount: number; creditCount: number; totalDebitsMinor: bigint; totalCreditsMinor: bigint },
+): string[] {
+  const mismatches: string[] = [];
+  const ignored: string[] = [];
+  if (input.statedDebitCount != null && input.statedDebitCount !== actual.debitCount) {
+    mismatches.push(`Statement lists ${input.statedDebitCount} debits but ${actual.debitCount} were read`);
+  }
+  if (input.statedCreditCount != null && input.statedCreditCount !== actual.creditCount) {
+    mismatches.push(`Statement lists ${input.statedCreditCount} credits but ${actual.creditCount} were read`);
+  }
+  const statedDebits = safeParseMoney(input.statedTotalDebitsRaw, "total debits", ignored);
+  if (statedDebits !== null && statedDebits !== actual.totalDebitsMinor) {
+    mismatches.push(
+      `Statement total debits ${formatMinor(statedDebits)} differ from rows read ${formatMinor(actual.totalDebitsMinor)}`,
+    );
+  }
+  const statedCredits = safeParseMoney(input.statedTotalCreditsRaw, "total credits", ignored);
+  if (statedCredits !== null && statedCredits !== actual.totalCreditsMinor) {
+    mismatches.push(
+      `Statement total credits ${formatMinor(statedCredits)} differ from rows read ${formatMinor(actual.totalCreditsMinor)}`,
+    );
+  }
+  return mismatches;
 }
 
 /** Back-calculates the opening balance from the first row when the statement omits it. */

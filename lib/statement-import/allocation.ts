@@ -1,9 +1,10 @@
-import { createMemberMatcher, normalizeText, phonesInText } from "@/lib/members/match";
+import { createMemberMatcher, INTEREST_LABEL, normalizeText, phonesInText } from "@/lib/members/match";
 import { minorUnitsToMajorNumber } from "@/lib/statement-import/extract";
 import type { CircleMember, OwnerMatch } from "@/types/members";
 import type { ExtractedMoneyRow } from "@/types/statement-import";
 
-export const CHARGE_LABELS = ["Bank charge", "Tax / duty"] as const;
+/** Bank-side accounts that are not members: costs taken by the bank and interest it pays in. */
+export const CHARGE_LABELS = ["Bank charge", "Tax / duty", INTEREST_LABEL] as const;
 
 /** An owner chosen by the admin, overriding the automatic match. */
 export type OwnerChoice = { kind: "member"; memberId: string } | { kind: "charge"; label: string } | { kind: "none" };
