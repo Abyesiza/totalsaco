@@ -172,12 +172,6 @@ export async function verifyPassword(id: string, password: string): Promise<bool
   return Boolean(user?.passwordHash) && (await hashPassword(password, user!.passwordSalt)) === user!.passwordHash;
 }
 
-export function addMembers(incoming: Omit<CircleMember, "memberNo">[]): void {
-  const members = [...readMembers()];
-  for (const member of incoming) members.push({ ...member, memberNo: nextMemberNo(members) });
-  writeMembers(members);
-}
-
 /** Remembers description text an admin linked to this member so future statements match it. */
 export function addAlias(id: string, alias: string): void {
   const value = alias.trim().toUpperCase();
@@ -207,28 +201,4 @@ export function splitList(value: string): string[] {
     .split(/[,;\n]/)
     .map((v) => v.trim())
     .filter(Boolean);
-}
-
-/**
- * Parses pasted rows: name, email, phones (several separated by "|"). A header row is skipped.
- * Imported members have no password until an admin sets one.
- */
-export function parseMembersCsv(text: string): Omit<CircleMember, "memberNo">[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.split(/,|\t/).map((cell) => cell.trim().replace(/^"|"$/g, "")))
-    .filter(([name]) => name && !/^name$/i.test(name))
-    .map(([name, email = "", phones = ""]) => ({
-      id: newMemberId(),
-      name,
-      email: normalizeEmail(email),
-      role: "member" as const,
-      phones: phones
-        .split(/[|;]/)
-        .map((p) => p.trim())
-        .filter(Boolean),
-      aliases: [],
-      passwordHash: "",
-      passwordSalt: "",
-    }));
 }

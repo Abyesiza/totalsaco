@@ -1,18 +1,22 @@
 "use client";
 
+import { useState } from "react";
 import { PasswordForm } from "@/components/auth/PasswordForm";
 import { initialsOf } from "@/components/layout/UserMenu";
 import { Amount } from "@/components/ui/Amount";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { KeyValueList } from "@/components/ui/KeyValueList";
+import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageShell } from "@/components/ui/PageShell";
 import { useMemberStatement } from "@/lib/ledger/member";
 
 export function MemberProfile() {
   const { user, balance, lines } = useMemberStatement();
+  const [changingPassword, setChangingPassword] = useState(false);
   if (!user) return null;
 
   return (
@@ -22,9 +26,14 @@ export function MemberProfile() {
         eyebrow={`Member ${user.memberNo}`}
         title={user.name}
         description={user.email}
+        actions={
+          <Button variant="secondary" icon="key" onClick={() => setChangingPassword(true)}>
+            Change password
+          </Button>
+        }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
         <Card title="Personal details">
           <KeyValueList
             items={[
@@ -50,11 +59,11 @@ export function MemberProfile() {
             ]}
           />
         </Card>
-
-        <Card title="Change password" className="md:col-span-2 xl:col-span-1">
-          <PasswordForm memberId={user.id} requireCurrent />
-        </Card>
       </div>
+
+      <Modal open={changingPassword} onClose={() => setChangingPassword(false)} title="Change password">
+        <PasswordForm memberId={user.id} requireCurrent onCancel={() => setChangingPassword(false)} />
+      </Modal>
     </PageShell>
   );
 }

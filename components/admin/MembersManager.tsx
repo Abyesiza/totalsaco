@@ -2,10 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { PasswordForm } from "@/components/auth/PasswordForm";
-import { MemberBulkImport } from "@/components/admin/MemberBulkImport";
 import { MemberForm } from "@/components/admin/MemberForm";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
+import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageShell } from "@/components/ui/PageShell";
 import { formatSigned } from "@/lib/format";
@@ -198,27 +198,35 @@ export function MembersManager() {
         </section>
 
         <div className="flex min-w-0 flex-col gap-4 sm:gap-6 xl:order-2">
-          {passwordFor && (
-            <Card
-              title={`Change password for ${passwordFor.name}`}
-              description={passwordFor.passwordHash ? "Replaces their current password." : "They cannot sign in until a password is set."}
-            >
-              <PasswordForm key={passwordFor.id} memberId={passwordFor.id} onCancel={() => setPasswordFor(null)} />
-            </Card>
-          )}
-          <Card title={editing ? `Edit ${editing.name}` : "Add member"}>
-            <MemberForm
-              member={editing}
-              members={members}
-              currentUserId={currentUserId}
-              onDone={() => setEditing(null)}
-            />
-          </Card>
-          <Card title="Bulk add" description="Paste rows from a spreadsheet.">
-            <MemberBulkImport />
+          <Card title="Add member">
+            <MemberForm member={null} members={members} currentUserId={currentUserId} onDone={() => {}} />
           </Card>
         </div>
       </div>
+
+      <Modal
+        open={passwordFor !== null}
+        onClose={() => setPasswordFor(null)}
+        title={passwordFor ? `Change password for ${passwordFor.name}` : ""}
+        description={
+          passwordFor?.passwordHash ? "Replaces their current password." : "They cannot sign in until a password is set."
+        }
+      >
+        {passwordFor && (
+          <PasswordForm
+            key={passwordFor.id}
+            memberId={passwordFor.id}
+            onDone={() => setPasswordFor(null)}
+            onCancel={() => setPasswordFor(null)}
+          />
+        )}
+      </Modal>
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing ? `Edit ${editing.name}` : ""}>
+        {editing && (
+          <MemberForm member={editing} members={members} currentUserId={currentUserId} onDone={() => setEditing(null)} />
+        )}
+      </Modal>
     </PageShell>
   );
 }
